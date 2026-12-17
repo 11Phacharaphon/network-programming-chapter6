@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Depth Estimation in the Browser</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 24px; background: #f4f4f4; color: #222; }
+        h1 { font-size: 22px; margin: 0 0 6px; }
+        p.sub { margin: 0 0 16px; color: #555; }
+        .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+        button, label.file { padding: 8px 14px; border: 1px solid #888; background: #fff; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        button:disabled { opacity: .5; cursor: default; }
+        input[type=file] { display: none; }
+        #status { font-size: 14px; color: #333; }
+        .row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .panel { background: #fff; border: 1px solid #ddd; padding: 10px; }
+        .panel h2 { font-size: 15px; margin: 0 0 8px; }
+        .panel img, .panel canvas { display: block; max-width: 460px; max-height: 460px; }
+        .legend { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; }
+        .bar { width: 200px; height: 12px; }
+        #info { margin-top: 12px; font-size: 14px; }
+    </style>
+</head>
+<body>
+    <h1>Depth Estimation (Depth Anything V2) บนเว็บเบราว์เซอร์</h1>
+    <p class="sub">อัปโหลดรูปภาพ แล้วโมเดลจะประมาณความลึกของแต่ละจุดในภาพ (ใกล้ = สีสว่าง, ไกล = สีเข้ม) ทำงานในเบราว์เซอร์ทั้งหมด ไม่ต้องใช้ API</p>
+
+    <div class="controls">
+        <label class="file" id="uploadLabel">เลือกรูปภาพ<input type="file" id="imageUploader" accept="image/*"></label>
+        <button id="exampleBtn" disabled>ใช้รูปตัวอย่าง</button>
+        <span id="status">กำลังโหลดโมเดล...</span>
+    </div>
+
+    <div class="row">
+        <div class="panel">
+            <h2>ภาพต้นฉบับ</h2>
+            <img id="inputImage" alt="input" style="display:none">
+        </div>
+        <div class="panel">
+            <h2>Depth map</h2>
+            <canvas id="depthCanvas" style="display:none"></canvas>
+            <div class="legend"><span>ไกล</span><canvas class="bar" id="legendBar" width="200" height="12"></canvas><span>ใกล้</span></div>
+        </div>
+    </div>
+    <div id="info"></div>
+
+    <script type="module">
+        import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1';
+
+        env.allowLocalModels = false;
+
+        const MODEL_ID = 'onnx-community/depth-anything-v2-small';
+        const EXAMPLE_URL = 'https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/bread_small.png';
+
+        const statusEl = document.getElementById('status');
+        const uploader = document.getElementById('imageUploader');
+        const exampleBtn = document.getElementById('exampleBtn');
+        const inputImage = document.getElementById('inputImage');
+        const depthCanvas = document.getElementById('depthCanvas');
+        const infoEl = document.getElementById('info');
+
+        // ตารางสี (dark -> bright) ใช้แปลงค่าความลึก 0-255 เป็นสี
+        const STOPS = [[13, 8, 135], [126, 3, 168], [204, 71, 120], [248, 149, 64], [240, 249, 33]];
+        function colorAt(v) {
+            const t = v / 255 * (STOPS.length - 1);
+            const i = Math.min(Math.floor(t), STOPS.length - 2);
+            const f = t - i;
+            return STOPS[i].map((c, k) => Math.round(c + (STOPS[i + 1][k] - c) * f));
+        }
+
+        // วาดแถบสีอธิบาย
+        const bar = document.getElementById('legendBar').getContext('2d');
+        for (let x = 0; x < 200; x++) {
+            const [r, g, b] = colorAt(x / 199 * 255);
+            bar.fillStyle = `rgb(${r},${g},${b})`;
+            bar.fillRect(x, 0, 1, 12);
+        }
+
+        statusEl.textContent = 'กำลังโหลดโมเดล ' + MODEL_ID + ' (ครั้งแรกอาจใช้เวลาสักครู่)...';
+        const t0 = performance.now();
+        const depthEstimator = await pipeline('depth-estimation', MODEL_ID);
+        statusEl.textContent = `โหลดโมเดลเสร็จใน ${((performance.now() - t0) / 1000).toFixed(1)} วินาที เลือกรูปภาพได้เลย`;
+        exampleBtn.disabled = false;
+
+        async function run(src) {
+            inputImage.src = src;
+            inputImage.style.display = 'block';
+            statusEl.textContent = 'กำลังประมวลผล...';
+            infoEl.textContent = '';
+
+            const start = performance.now();
+            const { depth } = await depthEstimator(src);
+            const ms = performance.now() - start;
+
+            // depth เป็นภาพ grayscale ขนาดเท่าภาพต้นฉบับ (ค่า 0-255, มาก = ใกล้)
+            const { width, height, data } = depth;
+            depthCanvas.width = width;
+            depthCanvas.height = height;
+            const ctx = depthCanvas.getContext('2d');
+            const out = ctx.createImageData(width, height);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) {
+                const [r, g, b] = colorAt(data[i]);
+                out.data[i * 4] = r;
+                out.data[i * 4 + 1] = g;
+                out.data[i * 4 + 2] = b;
+                out.data[i * 4 + 3] = 255;
+                sum += data[i];
+            }
+            ctx.putImageData(out, 0, 0);
+            depthCanvas.style.display = 'block';
+
+            // หาว่าครึ่งซ้าย/ขวา บน/ล่าง ส่วนไหนอยู่ใกล้กว่า
+            const avg = (x0, x1, y0, y1) => {
+                let s = 0, n = 0;
+                for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { s += data[y * width + x]; n++; }
+                return s / n;
+            };
+            const w2 = width >> 1, h2 = height >> 1;
+            const parts = {
+                'ซ้ายบน': avg(0, w2, 0, h2), 'ขวาบน': avg(w2, width, 0, h2),
+                'ซ้ายล่าง': avg(0, w2, h2, height), 'ขวาล่าง': avg(w2, width, h2, height),
+            };
+            const nearest = Object.entries(parts).sort((a, b) => b[1] - a[1])[0][0];
+
+            statusEl.textContent = 'เสร็จแล้ว';
+            infoEl.innerHTML = `ขนาดภาพ: ${width} x ${height} px | เวลาประมวลผล: ${(ms / 1000).toFixed(2)} วินาที | ` +
+                `ค่าความลึกเฉลี่ย: ${(sum / data.length).toFixed(1)} / 255 | ส่วนที่อยู่ใกล้กล้องที่สุด: <b>${nearest}</b>`;
+        }
+
+        uploader.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => run(ev.target.result);
+            reader.readAsDataURL(file);
+        });
+
+        exampleBtn.addEventListener('click', () => run(EXAMPLE_URL));
+    </script>
+</body>
+</html>
