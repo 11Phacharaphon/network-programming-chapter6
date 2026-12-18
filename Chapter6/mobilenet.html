@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TensorFlow.js Test</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+</head>
+<body>
+    <h1>TensorFlow.js Image Classification Test</h1>
+    <input type="file" id="imageUploader" accept="image/*" />
+    <div id="result">
+        <p>Loading model...</p>
+    </div>
+    <img id="uploadedImage" style="max-width: 300px; display: none;" alt="Uploaded Preview" />
+
+    <script>
+        const imageUploader = document.getElementById('imageUploader');
+        const resultDiv = document.getElementById('result');
+        const uploadedImage = document.getElementById('uploadedImage');
+
+        let labelsPromise = null;
+
+        async function loadModel() {
+            // Load the MobileNet model from TensorFlow.js
+            console.log("Loading model...");
+            const model = await tf.loadGraphModel('https://tfhub.dev/google/tfjs-model/imagenet/mobilenet_v2_100_224/classification/3/default/1', { fromTFHub: true });
+            console.log("Model loaded.");
+            return model;
+        }
+
+        function loadLabels() {
+            if (!labelsPromise) {
+                labelsPromise = fetch('https://storage.googleapis.com/download.tensorflow.org/data/imagenet_class_index.json')
+                    .then(res => res.json());
+            }
+            return labelsPromise;
+        }
+
+        async function classifyImage(model, imgElement) {
+            // Preprocess the image
+            const tensor = tf.tidy(() => tf.browser.fromPixels(imgElement)
+                .resizeBilinear([224, 224]) // MobileNet expects 224x224
+                .toFloat()
+                .div(tf.scalar(255.0))
+                .expandDims()); // Add batch dimension
+
+            // Perform classification
+            // The model returns logits, so apply softmax to get probabilities
+            const output = tf.tidy(() => model.predict(tensor).softmax());
+            const predictions = await output.data();
+            tensor.dispose();
+            output.dispose();
+
+            const topPrediction = Array.from(predictions)
+                .map((prob, index) => ({ index, prob }))
+                .sort((a, b) => b.prob - a.prob)[0]; // Get the top prediction
+
+            // Display the result
+            // The TF Hub model has 1001 outputs: index 0 is "background",
+            // so ImageNet class i is at output index i + 1.
+            const labels = await loadLabels();
+            const label = topPrediction.index === 0
+                ? 'background'
+                : labels[topPrediction.index - 1][1]; // Get the label name
+
+            resultDiv.innerHTML = `
+                <p>Prediction: <strong>${label}</strong></p>
+                <p>Confidence: ${(topPrediction.prob * 100).toFixed(2)}%</p>
+            `;
+        }
+
+        async function main() {
+            const model = await loadModel();
+            resultDiv.innerHTML = '<p>Upload an image to classify.</p>';
+
+            imageUploader.addEventListener('change', async (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                resultDiv.innerHTML = '<p>Classifying...</p>';
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    uploadedImage.onload = () => classifyImage(model, uploadedImage);
+                    uploadedImage.src = e.target.result;
+                    uploadedImage.style.display = "block";
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        main().catch(err => {
+            console.error(err);
+            resultDiv.innerHTML = `<p>Error: ${err.message}</p>`;
+        });
+    </script>
+</body>
+</html>

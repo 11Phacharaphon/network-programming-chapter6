@@ -1,3 +1,11 @@
-# ไม่ต้องติดตั้ง package เพิ่ม
-# ใช้ Python (มี http.server อยู่แล้ว) สำหรับเปิด local server เท่านั้น
-# Transformers.js และโมเดลโหลดจาก CDN / Hugging Face ตอนเปิดหน้าเว็บ
+# Homework (index.html), แบบฝึกหัดที่ 1 (cars.html) และแบบฝึกหัดที่ 2 (mobilenet.html)
+# ไม่ต้องติดตั้ง package เพิ่ม ใช้ python -m http.server เปิด local server เท่านั้น
+# (TensorFlow.js / Transformers.js และโมเดลโหลดจาก CDN / Hugging Face ตอนเปิดหน้าเว็บ)
+#
+# แบบฝึกหัดที่ 3 (fashion.py) ต้องติดตั้ง package ด้านล่าง
+opencv-python==4.10.0.84
+torch==2.2.2
+torchvision==0.17.2
+transformers==4.47.0
+numpy==1.26.4
+pillow==10.4.0
